@@ -1,0 +1,113 @@
+// Firebase Firestore security rules
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isAdmin() {
+      return isSignedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    
+    function isAgent() {
+      return isSignedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'agent';
+    }
+    
+    function isUser() {
+      return isSignedIn() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'customer';
+    }
+    
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+    
+    // Rules for user collection
+    match /users/{userId} {
+      // Anyone can create a user document with their own UID
+      // Only the user or admin can read their own document
+      // Only the user or admin can update their own document (except role field for regular users)
+      // Only admin can delete users
+      allow create: if isSignedIn() && request.auth.uid == userId;
+      allow read: if isOwner(userId) || isAdmin();
+      allow update: if (isOwner(userId) && 
+                      (!('role' in request.resource.data) || 
+                       request.resource.data.role == resource.data.role)) || 
+                      isAdmin();
+      allow delete: if isAdmin();
+    }
+    
+    // Rules for properties collection
+    match /properties/{propertyId} {
+      // Anyone can read properties
+      // Only agents and admins can create properties
+      // Only the agent who created the property or admin can update/delete it
+      allow read: if true;
+      allow create: if isSignedIn() && (isAgent() || isAdmin());
+      allow update, delete: if isSignedIn() && 
+                             ((isAgent() && resource.data.agentId == request.auth.uid) || 
+                              isAdmin());
+    }
+    
+    // Rules for favorites collection
+    match /favorites/{favoriteId} {
+      // Allow users to read, create, update and delete their own favorites
+      allow read, write: if isSignedIn() && 
+                          (request.auth.uid == resource.data.userId || 
+                           request.auth.uid == request.resource.data.userId ||
+                           isAdmin());
+    }
+    
+    // Rules for leads collection
+    match /leads/{leadId} {
+      // Allow users to read and create their own leads
+      allow read: if isSignedIn() && 
+                    (request.auth.uid == resource.data.customerId || 
+                     request.auth.uid == resource.data.agentId || 
+                     isAdmin());
+      allow create: if isSignedIn() && request.auth.uid == request.resource.data.customerId;
+      allow update: if isSignedIn() && 
+                      (request.auth.uid == resource.data.agentId || 
+                       isAdmin());
+      allow delete: if isAdmin();
+    }
+    
+    // Rules for chats collection
+    match /chats/{chatId} {
+      // Only participants in the chat or admin can read/update the chat
+      allow read, update: if isSignedIn() && 
+                    (request.auth.uid == resource.data.customerId || 
+                     request.auth.uid == resource.data.agentId || 
+                     isAdmin());
+      // Any signed-in user can create a chat
+      allow create: if isSignedIn() && 
+                     (request.auth.uid == request.resource.data.customerId || 
+                      request.auth.uid == request.resource.data.agentId);
+      allow delete: if isAdmin();
+      
+      // Rules for messages subcollection
+      match /messages/{messageId} {
+        // Only participants in the chat or admin can read messages
+        // Only participants in the chat can create messages
+        // Messages cannot be updated once sent
+        // Only admin can delete messages
+        allow read: if isSignedIn() && 
+                      (get(/databases/$(database)/documents/chats/$(chatId)).data.customerId == request.auth.uid || 
+                       get(/databases/$(database)/documents/chats/$(chatId)).data.agentId == request.auth.uid || 
+                       isAdmin());
+        allow create: if isSignedIn() && 
+                        (get(/databases/$(database)/documents/chats/$(chatId)).data.customerId == request.auth.uid || 
+                         get(/databases/$(database)/documents/chats/$(chatId)).data.agentId == request.auth.uid);
+        allow update: if false;  // Messages cannot be updated once sent
+        allow delete: if isAdmin();
+      }
+    }
+  }
+}
+        allow update: if false;  // Messages cannot be updated once sent
+        allow delete: if isAdmin();
+      }
+    }
+  }
+}
