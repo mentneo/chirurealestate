@@ -1,6 +1,6 @@
- import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { getPropertyById } from '../services/propertyService';
+import { getProperty } from '../services/firebase'; // Use firebase.js instead of propertyService
 import { useAuth } from '../contexts/AuthContext';
 
 const PropertyDetail = () => {
@@ -24,7 +24,7 @@ const PropertyDetail = () => {
     const fetchProperty = async () => {
       try {
         setLoading(true);
-        const result = await getPropertyById(id);
+        const result = await getProperty(id); // Use getProperty instead of getPropertyById
         
         if (result.success) {
           setProperty(result.data);

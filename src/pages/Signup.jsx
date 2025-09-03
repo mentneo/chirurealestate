@@ -1,34 +1,32 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { signupWithEmail, createUserDocument, loginWithGoogle } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
+import '../styles/auth.css';
 
 const Signup = () => {
-  const [formData, setFormData] = useState({
-    fullName: '',
-    email: '',
-    password: '',
-    confirmPassword: '',
-    role: 'customer' // Default role
-  });
-  const [errors, setErrors] = useState({});
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [role, setRole] = useState('customer');
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
-  
-  const { signup, currentUser } = useAuth();
   const navigate = useNavigate();
-  
+  const { setUser, currentUser } = useAuth();
+
   // Redirect if user is already logged in
   useEffect(() => {
     if (currentUser) {
       redirectBasedOnRole();
     }
   }, [currentUser]);
-  
+
   // Function to redirect based on user role
   const redirectBasedOnRole = () => {
-    const role = currentUser.role || 'customer';
+    const role = currentUser?.role || 'customer';
     console.log("Redirecting based on role:", role);
-    
+
     switch(role) {
       case 'admin':
         navigate('/admin/dashboard');
@@ -41,242 +39,252 @@ const Signup = () => {
         break;
     }
   };
-  
-  const validateForm = () => {
-    const newErrors = {};
-    
-    if (!formData.fullName.trim()) {
-      newErrors.fullName = 'Full name is required';
+
+  const validatePassword = () => {
+    if (password !== confirmPassword) {
+      return "Passwords don't match";
     }
-    
-    if (!formData.email.trim()) {
-      newErrors.email = 'Email is required';
-    } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
-      newErrors.email = 'Email is invalid';
+    if (password.length < 6) {
+      return "Password must be at least 6 characters long";
     }
-    
-    if (!formData.password) {
-      newErrors.password = 'Password is required';
-    } else if (formData.password.length < 6) {
-      newErrors.password = 'Password must be at least 6 characters';
-    }
-    
-    if (formData.password !== formData.confirmPassword) {
-      newErrors.confirmPassword = 'Passwords do not match';
-    }
-    
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    return null;
   };
-  
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-    setFormData({
-      ...formData,
-      [name]: value
-    });
-    
-    // Clear error when user types
-    if (errors[name]) {
-      setErrors({
-        ...errors,
-        [name]: ''
-      });
-    }
-  };
-  
-  const handleSubmit = async (e) => {
+
+  const handleEmailSignup = async (e) => {
     e.preventDefault();
+    setError('');
     
-    if (!validateForm()) {
+    // Validate inputs
+    const passwordError = validatePassword();
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
     
+    if (!fullName) {
+      setError('Please enter your full name');
+      return;
+    }
+
     setLoading(true);
+
     try {
-      console.log("Attempting to sign up with:", formData.email, formData.role);
-      const result = await signup(
-        formData.email, 
-        formData.password, 
-        formData.fullName, 
-        formData.role
-      );
+      // Create user in Firebase Auth
+      const result = await signupWithEmail(email, password);
+      const { user } = result;
       
-      if (result.success) {
-        setSuccess(true);
-        console.log("Signup successful, user:", result.user);
-        // Redirection will be handled by the useEffect
-      } else {
-        setErrors({
-          ...errors,
-          submit: result.error || 'Failed to create an account'
-        });
+      console.log("User created successfully:", user.uid);
+      
+      // Create additional user data in Firestore
+      await createUserDocument(user.uid, {
+        email: user.email,
+        displayName: fullName,
+        role: role,
+        photoURL: user.photoURL || null,
+        phone: '',
+        bio: '',
+      });
+      
+      console.log("User document created in Firestore");
+      
+      setUser(user);
+      
+      // Redirect based on role
+      switch(role) {
+        case 'admin':
+          navigate('/admin/dashboard');
+          break;
+        case 'agent':
+          navigate('/agent/dashboard');
+          break;
+        default:
+          navigate('/user/dashboard');
+          break;
       }
     } catch (err) {
-      console.error("Signup error:", err);
-      setErrors({
-        ...errors,
-        submit: 'An unexpected error occurred. Please try again.'
-      });
+      console.error('Signup error:', err);
+      setError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
   };
-  
+
+  const handleGoogleSignup = async () => {
+    setError('');
+    setLoading(true);
+
+    try {
+      const result = await loginWithGoogle();
+      const { user } = result;
+      
+      console.log("Google signup successful:", user.uid);
+      
+      // Check if this is first login and create user document
+      await createUserDocument(user.uid, {
+        email: user.email,
+        displayName: user.displayName || 'Google User',
+        role: role,
+        photoURL: user.photoURL || null,
+        phone: '',
+        bio: '',
+      });
+      
+      console.log("User document created/updated in Firestore");
+      
+      setUser(user);
+      
+      // Redirect based on role
+      switch(role) {
+        case 'admin':
+          navigate('/admin/dashboard');
+          break;
+        case 'agent':
+          navigate('/agent/dashboard');
+          break;
+        default:
+          navigate('/user/dashboard');
+          break;
+      }
+    } catch (err) {
+      console.error('Google signup error:', err);
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Helper function to get user-friendly error messages
+  const getErrorMessage = (error) => {
+    const errorCode = error.code;
+    switch (errorCode) {
+      case 'auth/email-already-in-use':
+        return 'This email is already registered. Please log in instead.';
+      case 'auth/invalid-email':
+        return 'Invalid email address format';
+      case 'auth/weak-password':
+        return 'Password is too weak. Please use a stronger password.';
+      case 'auth/operation-not-allowed':
+        return 'This sign-up method is not allowed. Please contact support.';
+      default:
+        return error.message || 'Failed to create account. Please try again.';
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md w-full space-y-8 bg-white p-8 rounded-lg shadow-md">
-        <div>
-          <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
-            Create your account
-          </h2>
-          <p className="mt-2 text-center text-sm text-gray-600">
-            Or{' '}
-            <Link to="/login" className="font-medium text-blue-600 hover:text-blue-500">
-              sign in to your existing account
+    <div className="auth-container">
+      <div className="auth-card">
+        <h2 className="auth-title">Create an Account</h2>
+        
+        {error && (
+          <div className="auth-error">
+            {error}
+          </div>
+        )}
+        
+        <form onSubmit={handleEmailSignup} className="auth-form">
+          <div className="form-group">
+            <label htmlFor="fullName">Full Name</label>
+            <input
+              id="fullName"
+              type="text"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              required
+              disabled={loading}
+              autoComplete="name"
+              className="form-control"
+              placeholder="Enter your full name"
+            />
+          </div>
+          
+          <div className="form-group">
+            <label htmlFor="email">Email</label>
+            <input
+              id="email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+              disabled={loading}
+              autoComplete="email"
+              className="form-control"
+              placeholder="Enter your email"
+            />
+          </div>
+          
+          <div className="form-group">
+            <label htmlFor="password">Password</label>
+            <input
+              id="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              disabled={loading}
+              autoComplete="new-password"
+              className="form-control"
+              placeholder="Create a password"
+            />
+          </div>
+          
+          <div className="form-group">
+            <label htmlFor="confirmPassword">Confirm Password</label>
+            <input
+              id="confirmPassword"
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              required
+              disabled={loading}
+              autoComplete="new-password"
+              className="form-control"
+              placeholder="Confirm your password"
+            />
+          </div>
+          
+          <div className="form-group">
+            <label htmlFor="role">I am a...</label>
+            <select
+              id="role"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              disabled={loading}
+              className="form-control"
+            >
+              <option value="customer">Home Buyer/Renter</option>
+              <option value="agent">Real Estate Agent</option>
+            </select>
+          </div>
+          
+          <button
+            type="submit"
+            className="auth-button primary-button"
+            disabled={loading}
+          >
+            {loading ? 'Creating Account...' : 'Sign Up'}
+          </button>
+        </form>
+        
+        <div className="auth-divider">
+          <span>OR</span>
+        </div>
+        
+        <button
+          onClick={handleGoogleSignup}
+          className="auth-button google-button"
+          disabled={loading}
+        >
+          Sign up with Google
+        </button>
+        
+        <div className="auth-links">
+          <p>
+            Already have an account?{' '}
+            <Link to="/login" className="auth-link">
+              Log in
             </Link>
           </p>
         </div>
-        
-        {success ? (
-          <div className="bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded relative" role="alert">
-            <strong className="font-bold">Success!</strong>
-            <span className="block sm:inline"> Your account has been created. You'll be redirected shortly.</span>
-          </div>
-        ) : (
-          <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
-            {errors.submit && (
-              <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative" role="alert">
-                <span className="block sm:inline">{errors.submit}</span>
-              </div>
-            )}
-            
-            <div>
-              <label htmlFor="fullName" className="block text-sm font-medium text-gray-700">
-                Full Name
-              </label>
-              <div className="mt-1">
-                <input
-                  id="fullName"
-                  name="fullName"
-                  type="text"
-                  autoComplete="name"
-                  required
-                  value={formData.fullName}
-                  onChange={handleChange}
-                  className={`appearance-none block w-full px-3 py-2 border ${
-                    errors.fullName ? 'border-red-300' : 'border-gray-300'
-                  } rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm`}
-                />
-                {errors.fullName && (
-                  <p className="mt-2 text-sm text-red-600">{errors.fullName}</p>
-                )}
-              </div>
-            </div>
-            
-            <div>
-              <label htmlFor="email" className="block text-sm font-medium text-gray-700">
-                Email address
-              </label>
-              <div className="mt-1">
-                <input
-                  id="email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  value={formData.email}
-                  onChange={handleChange}
-                  className={`appearance-none block w-full px-3 py-2 border ${
-                    errors.email ? 'border-red-300' : 'border-gray-300'
-                  } rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm`}
-                />
-                {errors.email && (
-                  <p className="mt-2 text-sm text-red-600">{errors.email}</p>
-                )}
-              </div>
-            </div>
-            
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-700">
-                Password
-              </label>
-              <div className="mt-1">
-                <input
-                  id="password"
-                  name="password"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  value={formData.password}
-                  onChange={handleChange}
-                  className={`appearance-none block w-full px-3 py-2 border ${
-                    errors.password ? 'border-red-300' : 'border-gray-300'
-                  } rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm`}
-                />
-                {errors.password && (
-                  <p className="mt-2 text-sm text-red-600">{errors.password}</p>
-                )}
-              </div>
-            </div>
-            
-            <div>
-              <label htmlFor="confirmPassword" className="block text-sm font-medium text-gray-700">
-                Confirm Password
-              </label>
-              <div className="mt-1">
-                <input
-                  id="confirmPassword"
-                  name="confirmPassword"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  value={formData.confirmPassword}
-                  onChange={handleChange}
-                  className={`appearance-none block w-full px-3 py-2 border ${
-                    errors.confirmPassword ? 'border-red-300' : 'border-gray-300'
-                  } rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm`}
-                />
-                {errors.confirmPassword && (
-                  <p className="mt-2 text-sm text-red-600">{errors.confirmPassword}</p>
-                )}
-              </div>
-            </div>
-            
-            <div>
-              <label htmlFor="role" className="block text-sm font-medium text-gray-700">
-                I am a:
-              </label>
-              <div className="mt-1">
-                <select
-                  id="role"
-                  name="role"
-                  value={formData.role}
-                  onChange={handleChange}
-                  className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-                >
-                  <option value="customer">Home Buyer/Renter</option>
-                  <option value="agent">Real Estate Agent</option>
-                </select>
-              </div>
-              <p className="mt-2 text-xs text-gray-500">
-                {formData.role === 'agent' 
-                  ? "As an agent, you'll be able to list properties and manage inquiries."
-                  : "As a home buyer/renter, you can browse listings and contact agents."}
-              </p>
-            </div>
-            
-            <div>
-              <button
-                type="submit"
-                disabled={loading}
-                className="group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
-              >
-                {loading ? 'Creating Account...' : 'Sign up'}
-              </button>
-            </div>
-          </form>
-        )}
       </div>
     </div>
   );

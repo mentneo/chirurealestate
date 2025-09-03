@@ -21,20 +21,25 @@ const Home = () => {
     const loadProperties = async () => {
       try {
         setLoading(true);
+        setError(null);
         
         // Initialize sample properties if none exist
         await initializeProperties();
         
         // Get all properties
         const result = await getProperties();
+        
         if (result.success) {
           setProperties(result.data);
         } else {
-          setError('Failed to load properties');
+          console.error('Failed to load properties:', result.error);
+          setError(result.error || 'Failed to load properties');
+          setProperties([]); // Set empty array to avoid undefined errors
         }
       } catch (err) {
         console.error('Error loading properties:', err);
-        setError('An error occurred while loading properties');
+        setError('An error occurred while loading properties. Please try again.');
+        setProperties([]); // Set empty array to avoid undefined errors
       } finally {
         setLoading(false);
       }
@@ -51,15 +56,19 @@ const Home = () => {
   const applyFilters = async () => {
     try {
       setLoading(true);
+      setError(null);
+      
       const activeFilters = Object.fromEntries(
         Object.entries(filters).filter(([_, value]) => value !== '')
       );
       
       const result = await getProperties(activeFilters);
+      
       if (result.success) {
         setProperties(result.data);
       } else {
-        setError('Failed to apply filters');
+        console.error('Failed to apply filters:', result.error);
+        setError(result.error || 'Failed to apply filters');
       }
     } catch (err) {
       console.error('Error applying filters:', err);
@@ -80,12 +89,19 @@ const Home = () => {
     
     try {
       setLoading(true);
+      setError(null);
+      
       const result = await getProperties();
+      
       if (result.success) {
         setProperties(result.data);
+      } else {
+        console.error('Failed to reset filters:', result.error);
+        setError(result.error || 'Failed to reset filters');
       }
     } catch (err) {
       console.error('Error resetting filters:', err);
+      setError('An error occurred while resetting filters');
     } finally {
       setLoading(false);
     }
@@ -236,7 +252,7 @@ const Home = () => {
       </div>
       
       {/* Property Grid */}
-      {properties.length === 0 ? (
+      {properties.length === 0 && !loading && !error ? (
         <div className="text-center py-8">
           <p className="text-gray-500">No properties found matching your criteria.</p>
         </div>
@@ -285,31 +301,42 @@ const Home = () => {
                 
                 <div className="flex justify-between items-center border-t border-gray-200 pt-3">
                   <div className="flex space-x-4 text-sm text-gray-600">
-                    {property.bedrooms && (
-                      <div className="flex items-center">
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-                        </svg>
-                        <span>{property.bedrooms} bd</span>
-                      </div>
-                    )}
-                    
-                    {property.bathrooms && (
-                      <div className="flex items-center">
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                        </svg>
-                        <span>{property.bathrooms} ba</span>
-                      </div>
-                    )}
-                    
-                    {property.squareFeet && (
+                    {property.propertyType === 'land' || property.propertyType === 'Land' ? (
                       <div className="flex items-center">
                         <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m4 0l-5-5" />
                         </svg>
-                        <span>{property.squareFeet} sqft</span>
+                        <span>{property.acres || property.squareFeet ? `${property.acres || (property.squareFeet / 43560).toFixed(2)} acres` : 'Land'}</span>
                       </div>
+                    ) : (
+                      <>
+                        {property.bedrooms && (
+                          <div className="flex items-center">
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+                            </svg>
+                            <span>{property.bedrooms} bd</span>
+                          </div>
+                        )}
+                        
+                        {property.bathrooms && (
+                          <div className="flex items-center">
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                            </svg>
+                            <span>{property.bathrooms} ba</span>
+                          </div>
+                        )}
+                        
+                        {property.squareFeet && (
+                          <div className="flex items-center">
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m4 0l-5-5" />
+                            </svg>
+                            <span>{property.squareFeet} sqft</span>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                   

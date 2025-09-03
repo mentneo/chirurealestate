@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { 
   getProperties, 
   addProperty, 
@@ -9,6 +10,8 @@ import {
 } from '../services/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import DropzoneUploader from '../components/DropzoneUploader';
+import { collection, query, where, getDocs, limit } from 'firebase/firestore';
+import { db, mockData } from '../services/firebase';
 
 const AgentDashboard = () => {
   const { currentUser } = useAuth();
@@ -23,6 +26,7 @@ const AgentDashboard = () => {
   // Loading and error states
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [useMockData, setUseMockData] = useState(false);
   
   // Property form states
   const [isAddingProperty, setIsAddingProperty] = useState(false);
@@ -50,29 +54,88 @@ const AgentDashboard = () => {
     const fetchAgentData = async () => {
       try {
         setLoading(true);
+        setError(null);
         
-        // Fetch properties
-        const propertiesResult = await getProperties({ agentId: currentUser.uid });
-        if (propertiesResult.success) {
-          setProperties(propertiesResult.data);
+        // First try to fetch from Firestore
+        if (!useMockData) {
+          try {
+            // Simple query without ordering to avoid index issues
+            const propertiesRef = collection(db, 'properties');
+            const propertiesQuery = query(
+              propertiesRef,
+              where('agentId', '==', currentUser.uid),
+              limit(50)
+            );
+            
+            const propertiesSnapshot = await getDocs(propertiesQuery);
+            const propertiesData = propertiesSnapshot.docs.map(doc => ({
+              id: doc.id,
+              ...doc.data()
+            }));
+            
+            // If we got data, use it
+            if (propertiesData.length > 0) {
+              setProperties(propertiesData);
+              
+              // Try to fetch leads as well
+              try {
+                const leadsRef = collection(db, 'leads');
+                const leadsQuery = query(
+                  leadsRef,
+                  where('agentId', '==', currentUser.uid),
+                  limit(50)
+                );
+                
+                const leadsSnapshot = await getDocs(leadsQuery);
+                const leadsData = leadsSnapshot.docs.map(doc => ({
+                  id: doc.id,
+                  ...doc.data()
+                }));
+                
+                setLeads(leadsData);
+                setLoading(false);
+                return; // Successfully got both properties and leads
+              } catch (leadsErr) {
+                console.error('Error fetching leads:', leadsErr);
+                // Continue to use mock data for leads
+              }
+            }
+          } catch (err) {
+            console.error('Error fetching from Firestore:', err);
+            // Fall through to use mock data
+          }
         }
         
-        // Fetch leads
-        const leadsResult = await getLeadsByAgent(currentUser.uid);
-        if (leadsResult.success) {
-          setLeads(leadsResult.data);
+        // If we reach here, either useMockData was true or Firestore fetching failed
+        console.log("Using mock data for agent dashboard");
+        setUseMockData(true);
+        
+        // Filter mock properties for this agent
+        const mockAgentProperties = mockData.properties.filter(
+          prop => prop.agentId === currentUser.uid || prop.agentId === 'agent1' // Use agent1 as fallback
+        );
+        setProperties(mockAgentProperties);
+        
+        // Filter mock leads for this agent
+        const mockAgentLeads = mockData.leads.filter(
+          lead => lead.agentId === currentUser.uid || lead.agentId === 'agent1' // Use agent1 as fallback
+        );
+        setLeads(mockAgentLeads);
+        
+        if (mockAgentProperties.length === 0) {
+          setError('No properties found. Add your first property to get started!');
         }
         
-        setLoading(false);
       } catch (err) {
-        setError('Failed to load data');
         console.error('Error loading agent data:', err);
+        setError('Failed to load data. Please try refreshing the page.');
+      } finally {
         setLoading(false);
       }
     };
 
     fetchAgentData();
-  }, [currentUser.uid]);
+  }, [currentUser.uid, useMockData]);
 
   // Property type options
   const propertyTypes = [
@@ -338,6 +401,38 @@ const AgentDashboard = () => {
     return price.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   };
 
+  // Format date - handles both Firestore timestamps and regular dates
+  const formatDate = (timestamp) => {
+    if (!timestamp) return 'Unknown';
+    
+    try {
+      // For Firestore timestamp objects
+      if (timestamp.seconds) {
+        return new Date(timestamp.seconds * 1000).toLocaleDateString();
+      }
+      
+      // For ISO date strings
+      if (typeof timestamp === 'string') {
+        return new Date(timestamp).toLocaleDateString();
+      }
+      
+      // For Date objects
+      if (timestamp instanceof Date) {
+        return timestamp.toLocaleDateString();
+      }
+      
+      return 'Unknown';
+    } catch (error) {
+      console.error("Error formatting date:", error);
+      return 'Unknown';
+    }
+  };
+
+  // Toggle between real and mock data (for development/debugging)
+  const toggleMockData = () => {
+    setUseMockData(!useMockData);
+  };
+  
   // Loading state
   if (loading) {
     return (
@@ -350,6 +445,19 @@ const AgentDashboard = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="container mx-auto px-4 py-8">
+        {error && (
+          <div className="bg-red-50 text-red-600 p-4 rounded-md mb-6">
+            {error}
+          </div>
+        )}
+        
+        {useMockData && (
+          <div className="bg-yellow-50 text-yellow-800 p-4 rounded-md mb-6">
+            <p className="font-medium">Demo Mode Active</p>
+            <p className="text-sm">Using sample data for demonstration. Some features may be limited.</p>
+          </div>
+        )}
+        
         <div className="flex flex-col md:flex-row gap-6">
           {/* Sidebar */}
           <div className="w-full md:w-64 bg-white shadow rounded-lg p-4">
